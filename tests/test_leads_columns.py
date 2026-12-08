@@ -171,3 +171,60 @@ def test_cron_secret_check(monkeypatch):
     monkeypatch.setattr(config, "CRON_SECRET", "s3cret")
     assert config.cron_secret_ok("s3cret")
     assert not config.cron_secret_ok("s3cre") and not config.cron_secret_ok(None) and not config.cron_secret_ok("")
+
+
+class _LogWorksheet:
+    id = 7
+
+    def __init__(self, row_count):
+        self.row_count = row_count
+        self.appended = []
+
+    def acell(self, _):
+        return type("C", (), {"value": "timestamp"})()
+
+    def append_row(self, values, value_input_option=None):
+        self.appended.append(values)
+
+
+class _Sheet:
+    def __init__(self):
+        self.requests = []
+
+    def batch_update(self, body):
+        self.requests.append(body)
+
+
+def _log_client(ws):
+    from app.sheets_client import SheetsClient
+    client = SheetsClient.__new__(SheetsClient)
+    client._get_or_create_ws = lambda title, cols: ws
+    client.sheet = _Sheet()
+    return client
+
+
+def test_sync_log_is_trimmed_to_the_newest_rows():
+    from app.sheets_client import LOG_KEEP_ROWS, LOG_TRIM_AT
+    ws = _LogWorksheet(LOG_TRIM_AT + 1)
+    client = _log_client(ws)
+    client.log_sync("success", 5)
+    rng = client.sheet.requests[0]["requests"][0]["deleteDimension"]["range"]
+    assert rng["startIndex"] == 1                                   # the header row stays
+    assert (LOG_TRIM_AT + 1) - (rng["endIndex"] - rng["startIndex"]) == LOG_KEEP_ROWS + 1
+
+
+def test_sync_log_is_not_trimmed_when_small_or_on_a_running_row():
+    from app.sheets_client import LOG_TRIM_AT
+    small = _log_client(_LogWorksheet(LOG_TRIM_AT))
+    small.log_sync("success", 5)
+    big = _log_client(_LogWorksheet(LOG_TRIM_AT + 500))
+    big.log_sync("running", 0)
+    assert small.sheet.requests == [] and big.sheet.requests == []
+
+
+def test_a_failed_trim_never_fails_the_log_write():
+    ws = _LogWorksheet(50_000)
+    client = _log_client(ws)
+    client.sheet.batch_update = lambda body: (_ for _ in ()).throw(RuntimeError("quota"))
+    client.log_sync("success", 5)
+    assert ws.appended

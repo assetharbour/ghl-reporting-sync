@@ -15,6 +15,8 @@ logger = logging.getLogger(__name__)
 LEADS_TAB = "Leads"
 LOG_TAB = "Sync_Log"
 LOG_HEADERS = ["timestamp", "records_processed", "status", "error_message"]
+LOG_KEEP_ROWS = 6000      # about a month of Sync_Log at ~190 rows a day
+LOG_TRIM_AT = 8000        # trim only once it has grown well past that, so it runs about every 10 days
 
 SHADOW_TAB = "Sync_Shadow"
 SHADOW_HEADERS = [
@@ -200,6 +202,24 @@ class SheetsClient:
             [datetime.now(timezone.utc).isoformat(), records, status, error],
             value_input_option="RAW",
         )
+        if status == "success":
+            self._trim_log(ws)
+
+    def _trim_log(self, ws) -> None:
+        """Keep Sync_Log bounded: once it passes LOG_TRIM_AT rows, delete the oldest so LOG_KEEP_ROWS
+        remain (about a month at ~190 rows a day). Runs after a success row, under the sync lock, so
+        the newest rows are never touched. Never raises: a failed trim must not fail a good sync."""
+        try:
+            rows = ws.row_count
+            if rows <= LOG_TRIM_AT:
+                return
+            drop = rows - 1 - LOG_KEEP_ROWS                       # data rows above the newest LOG_KEEP_ROWS
+            self.sheet.batch_update({"requests": [{"deleteDimension": {
+                "range": {"sheetId": ws.id, "dimension": "ROWS", "startIndex": 1, "endIndex": 1 + drop},
+            }}]})
+            logger.info("Sync_Log trimmed: %d old rows removed", drop)
+        except Exception:
+            logger.exception("Sync_Log trim failed (the sync itself succeeded)")
 
     def get_last_log_entry(self):
         """Most recent Sync_Log row as a dict, or None if the tab has no data rows yet.
