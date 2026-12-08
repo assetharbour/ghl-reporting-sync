@@ -84,6 +84,9 @@ def test_the_full_sync_writes_the_admin_of_new_staff(monkeypatch):
     written = []
 
     class Sheets:
+        def read_leads_values(self):
+            return []
+
         def upsert_leads(self, rows, existing=None):
             written.extend(rows)
             return {"updated": 0, "inserted": len(rows), "total": len(rows)}

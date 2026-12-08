@@ -142,7 +142,7 @@ async def _generate_and_publish(report_type: str, start: date, end: date, pdf_ur
 
 @app.post("/api/reports/weekly")
 async def run_weekly_report(background_tasks: BackgroundTasks, x_cron_secret: str = Header(None)):
-    if x_cron_secret != config.CRON_SECRET:
+    if not config.cron_secret_ok(x_cron_secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     start, end = report_data.most_recent_completed_week()
@@ -156,7 +156,7 @@ async def run_weekly_report(background_tasks: BackgroundTasks, x_cron_secret: st
 
 @app.post("/api/reports/monthly")
 async def run_monthly_report(background_tasks: BackgroundTasks, x_cron_secret: str = Header(None)):
-    if x_cron_secret != config.CRON_SECRET:
+    if not config.cron_secret_ok(x_cron_secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     start, end = report_data.most_recent_completed_month()
@@ -237,7 +237,7 @@ async def _generate_and_publish_individual_reports():
 async def run_weekly_individual_reports(
     background_tasks: BackgroundTasks, x_cron_secret: str = Header(None)
 ):
-    if x_cron_secret != config.CRON_SECRET:
+    if not config.cron_secret_ok(x_cron_secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     background_tasks.add_task(_generate_and_publish_individual_reports)

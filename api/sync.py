@@ -51,6 +51,8 @@ async def _full_cycle(ghl, sheets, opportunities=None):
     snapshot = None
     if incremental.mode() == "shadow":
         snapshot = await incremental.shadow_check(ghl, sheets, opportunities, rows)
+    if snapshot is None:
+        snapshot = sheets.read_leads_values()   # read the Leads tab once: the upsert and the stale-row cleanup share it
 
     result = sheets.upsert_leads(rows, existing=snapshot)
 
@@ -60,7 +62,9 @@ async def _full_cycle(ghl, sheets, opportunities=None):
     rows_removed = 0
     if ghl.last_fetch_complete:
         try:
-            rows_removed = sheets.remove_stale_rows({o["id"] for o in opportunities})["removed"]
+            # The pre-upsert snapshot is safe here: updates never move rows and appends go below it,
+            # so every stale row's position in it is still its position in the tab.
+            rows_removed = sheets.remove_stale_rows({o["id"] for o in opportunities}, values=snapshot)["removed"]
         except Exception:
             logger.exception("Stale-row cleanup failed (sync itself succeeded)")
     else:
@@ -132,7 +136,7 @@ async def run_sync(
     full: bool = False,
     x_cron_secret: str = Header(None),
 ):
-    if x_cron_secret != config.CRON_SECRET:
+    if not config.cron_secret_ok(x_cron_secret):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
     start = datetime.now(timezone.utc)

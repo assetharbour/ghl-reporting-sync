@@ -115,3 +115,59 @@ def test_the_stage_names_match_the_live_ghl_pipeline():
     row = join.build_row({"id": "o1", "contactId": "c1", "pipelineStageId": "629e80ae-4f0f-4334-91ae-c677d3c11648", "createdAt": "2026-10-01T00:00:00Z"},
                          {"id": "c1", "customFields": []})
     assert row["pipeline_stage"] == "Post Appointment"            # it used to be blank
+
+
+class _TailWorksheet:
+    """Just enough of a gspread worksheet for get_last_log_entry."""
+
+    def __init__(self, rows):
+        self.rows = rows                     # header first
+        self.row_count = len(rows)
+        self.ranges = []
+        self.full_reads = 0
+
+    def get(self, rng):
+        self.ranges.append(rng)
+        start = int(rng.split(":")[0][1:])
+        return [r for r in self.rows[start - 1:] ]
+
+    def get_all_values(self):
+        self.full_reads += 1
+        return self.rows
+
+
+def _client_with(ws):
+    from app.sheets_client import SheetsClient
+    client = SheetsClient.__new__(SheetsClient)
+    client._get_or_create_ws = lambda title, cols: ws
+    return client
+
+
+def test_last_log_entry_reads_only_the_tail():
+    rows = [["timestamp", "records_processed", "status", "error_message"]]
+    rows += [[f"2026-12-08T00:{i % 60:02d}:00+00:00", str(i), "success", ""] for i in range(1, 500)]
+    rows[-1] = ["2026-12-08T14:15:00+00:00", "0", "running", ""]
+    ws = _TailWorksheet(rows)
+    last = _client_with(ws).get_last_log_entry()
+    assert last["status"] == "running" and last["error_message"] == ""
+    assert ws.full_reads == 0 and ws.ranges == ["A451:D500"]
+
+
+def test_last_log_entry_falls_back_when_the_tail_is_blank():
+    rows = [["timestamp", "records_processed", "status", "error_message"], ["t1", "5", "success"]]
+    rows += [[] for _ in range(100)]        # a grid with empty rows below the data
+    ws = _TailWorksheet(rows)
+    last = _client_with(ws).get_last_log_entry()
+    assert last["timestamp"] == "t1" and last["error_message"] == "" and ws.full_reads == 1
+
+
+def test_last_log_entry_is_none_for_an_empty_log():
+    ws = _TailWorksheet([["timestamp", "records_processed", "status", "error_message"]])
+    assert _client_with(ws).get_last_log_entry() is None
+
+
+def test_cron_secret_check(monkeypatch):
+    from app import config
+    monkeypatch.setattr(config, "CRON_SECRET", "s3cret")
+    assert config.cron_secret_ok("s3cret")
+    assert not config.cron_secret_ok("s3cre") and not config.cron_secret_ok(None) and not config.cron_secret_ok("")

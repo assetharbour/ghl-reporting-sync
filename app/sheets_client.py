@@ -202,12 +202,19 @@ class SheetsClient:
         )
 
     def get_last_log_entry(self):
-        """Most recent Sync_Log row as a dict, or None if the tab has no data rows yet."""
+        """Most recent Sync_Log row as a dict, or None if the tab has no data rows yet.
+        Reads only the last 50 rows of the grid (the tab grows ~190 rows a day and every
+        row is appended at the bottom); falls back to a full read if that tail is empty."""
         ws = self._get_or_create_ws(LOG_TAB, len(LOG_HEADERS))
-        values = ws.get_all_values()
-        if len(values) <= 1:
+        last_row = ws.row_count
+        tail = ws.get(f"A{max(2, last_row - 49)}:D{last_row}") if last_row >= 2 else []
+        tail = [r for r in tail if any(r)]
+        if not tail:
+            values = ws.get_all_values()
+            tail = [r for r in values[1:] if any(r)]
+        if not tail:
             return None
-        last = values[-1]
+        last = tail[-1]
         last = last + [""] * (len(LOG_HEADERS) - len(last))
         return dict(zip(LOG_HEADERS, last, strict=False))
 
