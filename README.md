@@ -46,12 +46,12 @@ a new request comes in, the new request returns `{"status": "skipped",
 ## Local development
 
 1. Copy `.env.example` to `.env` and fill values
-2. `pip install -r requirements.txt`
-3. `python test_sync.py`
+2. `pip install -r requirements.txt -r requirements-dev.txt`
+3. `python -m pytest` (no network; on a machine that blocks Hypothesis's DLL add `-p no:hypothesispytest --ignore=tests/test_qa_properties.py`)
 
-`test_sync.py` runs the full pipeline directly (no HTTP layer) and prints
-the result; `verify_sheet.py` reads the Leads and Sync_Log tabs back to
-confirm data landed.
+To run one real sync and see the counts, POST `/api/sync?wait=true` with the
+`x-cron-secret` header. It writes to the live sheet. `scripts/audit_data.py`
+is a read-only report on how well each Leads column is filled.
 
 ## Incremental sync (`INCREMENTAL_SYNC`)
 

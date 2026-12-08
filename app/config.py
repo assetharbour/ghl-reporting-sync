@@ -1,5 +1,6 @@
 """Central configuration. Loads env vars and fails fast if any are missing."""
 
+import hmac
 import logging
 import math
 import os
@@ -48,6 +49,11 @@ GHL_PIPELINE_ID = os.environ["GHL_PIPELINE_ID"]
 GOOGLE_SHEET_ID = os.environ["GOOGLE_SHEET_ID"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 GOOGLE_SERVICE_ACCOUNT_JSON = os.environ["GOOGLE_SERVICE_ACCOUNT_JSON"]
+
+
+def cron_secret_ok(value) -> bool:
+    """Constant-time check of an x-cron-secret header (a plain != leaks timing)."""
+    return bool(value) and hmac.compare_digest(str(value).encode("utf-8"), CRON_SECRET.encode("utf-8"))
 
 GHL_BASE_URL = "https://services.leadconnectorhq.com"
 GHL_HEADERS = {

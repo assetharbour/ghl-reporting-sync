@@ -333,7 +333,9 @@ def test_default_is_the_original_full_sync(wired):
     assert result["mode"] == "full" and result["status"] == "success"
     assert ("contacts", ["c1", "c2"]) in wired.ghl.calls and "search" not in wired.ghl.calls
     rows, existing = wired.sheets.upserts[0]
-    assert len(rows) == 2 and existing is None                      # every row, own read inside upsert
+    assert len(rows) == 2 and existing is wired.values              # every row, one Leads read ...
+    assert wired.sheets.reads == 1
+    assert wired.sheets.stale and wired.sheets.stale[0][1] is wired.values   # ... shared with the stale-row cleanup
     assert wired.sheets.logs[-1] == ("success", 2, "")
 
 
