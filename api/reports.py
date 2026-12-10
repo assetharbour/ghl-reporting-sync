@@ -10,12 +10,16 @@ the Leads tab itself changing), so the URL is stable enough for GHL's
 email link even though nothing is cached.
 """
 
+import hmac
 import logging
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Response
+from html import escape as html_escape
 
-from app import config, ghl_client, report_data, report_pdf, sheets_client
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Response
+from fastapi.responses import HTMLResponse
+
+from app import config, ghl_client, referrer_report, report_data, report_pdf, sheets_client
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +100,124 @@ async def get_weekly_individual_pdf(slug: str, period_start: str):
     return Response(content=pdf_bytes, media_type="application/pdf")
 
 
+INTRODUCER_LIST_VALUE = "weekly_introducer_reports_list"
+INTRODUCER_PAGE_VALUE = "weekly_introducer_reports_page_url"
+
+
+def _individual_url(source: str, start: date) -> str:
+    slug = report_data.slugify_introducer(source)
+    return f"{config.PUBLIC_BASE_URL}/api/reports/weekly/individual/{slug}/{start.isoformat()}.pdf"
+
+
+def introducer_links(data: dict, start: date) -> list:
+    """Every introducer with at least one lead in the week, busiest first,
+    with the link to that week's report. This replaces the links that were
+    typed into the Monday email one by one (8 Dec: five introducers with leads
+    were missing and four links opened old reports)."""
+    return [
+        {"source": s["source"], "count": s["count"], "url": _individual_url(s["source"], start)}
+        for s in data["stats"]
+    ]
+
+
+def introducer_links_html(links: list) -> str:
+    """The list merged into the Monday email through one GHL custom value."""
+    if not links:
+        return "<p>No introducer leads were logged last week.</p>"
+    items = "".join(
+        f'<li><strong>{html_escape(x["source"])}</strong> ({x["count"]} lead{"" if x["count"] == 1 else "s"}): '
+        f'<a href="{html_escape(x["url"])}">{html_escape(x["url"])}</a></li>'
+        for x in links
+    )
+    return f"<ul>{items}</ul>"
+
+
+@app.get("/api/reports/weekly/introducers/latest", response_class=HTMLResponse)
+async def get_latest_introducer_links():
+    """Always the most recently completed week, so a link in any Monday email
+    opens the latest reports. Lists introducer names and lead counts only."""
+    start, end = report_data.most_recent_completed_week()
+    rows = sheets_client.SheetsClient().get_all_leads()
+    data = report_data.introducer_report_data(rows, start, end)
+    overall = f"{config.PUBLIC_BASE_URL}/api/reports/weekly/{start.isoformat()}.pdf"
+    page = (
+        "<!DOCTYPE html><html lang=\"en-GB\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "<title>Asset Harbour | Weekly introducer reports</title>"
+        "<style>body{font-family:Arial,sans-serif;color:#1b2a41;max-width:760px;margin:32px auto;padding:0 16px}"
+        "h1{font-size:22px}li{margin:6px 0}a{color:#0b5cad}</style></head><body>"
+        f"<h1>Weekly introducer reports</h1><p>{html_escape(_weekly_period_label(start, end))}</p>"
+        f"{introducer_links_html(introducer_links(data, start))}"
+        f"<h2 style=\"font-size:18px\">Weekly overall report</h2><p><a href=\"{overall}\">{overall}</a></p>"
+        "</body></html>"
+    )
+    return HTMLResponse(page)
+
+
+async def _referrer_data(rows: list, start: date, end: date) -> dict:
+    ids = list({r["contact_id"] for r in referrer_report.period_rows(rows, start, end) if r.get("contact_id")})
+    contacts = await ghl_client.GHLClient().get_all_contacts(ids)
+    return referrer_report.referrer_report_data(rows, contacts, start, end)
+
+
+@app.get("/api/reports/weekly/referrers/{period_start}.pdf")
+async def get_weekly_referrer_pdf(period_start: str, k: str = ""):
+    try:
+        start = datetime.strptime(period_start, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="period_start must be YYYY-MM-DD")
+    if not hmac.compare_digest(k.encode(), referrer_report.referrer_key(start).encode()):
+        raise HTTPException(status_code=404, detail="Not found")
+    end = start + timedelta(days=6)
+
+    rows = sheets_client.SheetsClient().get_all_leads()
+    data = await _referrer_data(rows, start, end)
+    pdf_bytes = referrer_report.generate_referrer_report_pdf(data, _weekly_period_label(start, end))
+    return Response(content=pdf_bytes, media_type="application/pdf")
+
+
+async def _publish_referrer_report(start: date, end: date):
+    """Internal 'who passed the lead in' report. Same never-raise contract as
+    the other publish tasks."""
+    try:
+        sheets = sheets_client.SheetsClient()
+        data = await _referrer_data(sheets.get_all_leads(), start, end)
+        referrer_report.generate_referrer_report_pdf(data, _weekly_period_label(start, end))
+        pdf_url = (
+            f"{config.PUBLIC_BASE_URL}/api/reports/weekly/referrers/{start.isoformat()}.pdf"
+            f"?k={referrer_report.referrer_key(start)}"
+        )
+        sheets.append_report_archive(
+            {
+                "report_type": "weekly_referrer",
+                "period_start": start.isoformat(),
+                "period_end": end.isoformat(),
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "pdf_url": pdf_url,
+                "total_leads": data["total_leads"],
+                "total_introducers": data["named_referrers"],
+                "top_introducer": data["top_referrer"],
+                "top_introducer_leads": data["top_referrer_leads"],
+            }
+        )
+        await ghl_client.GHLClient().upsert_custom_value_by_name("weekly_referrer_report_url", pdf_url)
+        logger.info("Referrer report published for %s to %s", start, end)
+    except Exception:
+        logger.exception("Referrer report generation failed for period starting %s", start)
+
+
+@app.post("/api/reports/weekly/referrers")
+async def run_weekly_referrer_report(
+    background_tasks: BackgroundTasks, x_cron_secret: str = Header(None)
+):
+    if not config.cron_secret_ok(x_cron_secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    start, end = report_data.most_recent_completed_week()
+    background_tasks.add_task(_publish_referrer_report, start, end)
+    return {"status": "accepted", "period_start": start.isoformat(), "period_end": end.isoformat()}
+
+
 async def _generate_and_publish(report_type: str, start: date, end: date, pdf_url: str, value_id: str):
     """Background task: build the PDF once (to get real numbers for the
     archive row), archive it, then point the GHL custom value at the
@@ -151,6 +273,8 @@ async def run_weekly_report(background_tasks: BackgroundTasks, x_cron_secret: st
     background_tasks.add_task(
         _generate_and_publish, "weekly", start, end, pdf_url, config.WEEKLY_REPORT_VALUE_ID
     )
+    # Published off the same weekly trigger, so no extra scheduler job is needed.
+    background_tasks.add_task(_publish_referrer_report, start, end)
     return {"status": "accepted", "period_start": start.isoformat(), "period_end": end.isoformat()}
 
 
@@ -199,9 +323,7 @@ async def _generate_and_publish_individual_reports():
             # the GET endpoint re-renders on each actual fetch.
             report_pdf.generate_individual_introducer_report_pdf(stat, leads, source, period_label)
 
-            pdf_url = (
-                f"{config.PUBLIC_BASE_URL}/api/reports/weekly/individual/{slug}/{start.isoformat()}.pdf"
-            )
+            pdf_url = _individual_url(source, start)
             cv_name = f"weekly_introducer_report_url_{slug}"
 
             sheets.append_report_archive(
@@ -226,6 +348,19 @@ async def _generate_and_publish_individual_reports():
         except Exception:
             logger.exception("Individual weekly report failed for introducer %r", source)
             failed += 1
+
+    # One list of every introducer with leads, for the Monday email.
+    try:
+        await ghl.upsert_custom_value_by_name(
+            INTRODUCER_LIST_VALUE, introducer_links_html(introducer_links(data, start)), existing=existing_values
+        )
+        await ghl.upsert_custom_value_by_name(
+            INTRODUCER_PAGE_VALUE,
+            f"{config.PUBLIC_BASE_URL}/api/reports/weekly/introducers/latest",
+            existing=existing_values,
+        )
+    except Exception:
+        logger.exception("Introducer link list for the Monday email failed")
 
     logger.info(
         "Individual weekly reports for %s to %s: %d succeeded, %d failed",
