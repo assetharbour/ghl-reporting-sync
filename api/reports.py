@@ -19,7 +19,7 @@ from html import escape as html_escape
 from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Response
 from fastapi.responses import HTMLResponse
 
-from app import config, ghl_client, referrer_report, report_data, report_pdf, sheets_client
+from app import config, ghl_client, progress_report, referrer_report, report_data, report_pdf, sheets_client
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +289,113 @@ async def run_monthly_report(background_tasks: BackgroundTasks, x_cron_secret: s
     background_tasks.add_task(
         _generate_and_publish, "monthly", start, end, pdf_url, config.MONTHLY_REPORT_VALUE_ID
     )
+    # Same monthly trigger, so no extra scheduler job is needed.
+    background_tasks.add_task(_publish_progress_reports, start, end)
+    return {"status": "accepted", "period_start": start.isoformat(), "period_end": end.isoformat()}
+
+
+PROGRESS_LIST_VALUE = "monthly_progress_reports_list"
+
+
+def _progress_url(slug: str, start: date) -> str:
+    return (
+        f"{config.PUBLIC_BASE_URL}/api/reports/monthly/progress/{slug}/{start.isoformat()}.pdf"
+        f"?k={progress_report.progress_key(slug, start)}"
+    )
+
+
+def progress_links_html(reports: list) -> str:
+    """Every introducer's progress report, merged into the monthly email through one GHL custom value."""
+    if not reports:
+        return "<p>No introducer clients are recorded.</p>"
+    items = "".join(
+        f'<li><strong>{html_escape(x["source"])}</strong> ({x["total"]} client{"" if x["total"] == 1 else "s"}): '
+        f'<a href="{html_escape(_progress_url(x["slug"], x["start"]))}">View progress report</a></li>'
+        for x in reports
+    )
+    return f"<ul>{items}</ul>"
+
+
+@app.get("/api/reports/monthly/progress/{slug}/{period_start}.pdf")
+async def get_monthly_progress_pdf(slug: str, period_start: str, k: str = ""):
+    try:
+        start = datetime.strptime(period_start, "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="period_start must be YYYY-MM-DD")
+    if not hmac.compare_digest(k.encode(), progress_report.progress_key(slug, start).encode()):
+        raise HTTPException(status_code=404, detail="Not found")
+
+    rows = sheets_client.SheetsClient().get_all_leads()
+    reports = progress_report.progress_report_data(rows, start, _month_end(start))
+    report = next((x for x in reports if x["slug"] == slug), None)
+    if not report:
+        raise HTTPException(status_code=404, detail="No clients found for this introducer")
+    return Response(content=progress_report.generate_progress_report_pdf(report), media_type="application/pdf")
+
+
+async def _publish_progress_reports(start: date, end: date):
+    """One progress report per introducer: archive rows, one custom value each
+    and one list for the monthly email. Same never-raise contract as the other
+    publish tasks, and one introducer failing does not stop the rest."""
+    try:
+        sheets = sheets_client.SheetsClient()
+        reports = progress_report.progress_report_data(sheets.get_all_leads(), start, end)
+        ghl = ghl_client.GHLClient()
+        existing_values = await ghl.list_custom_values()
+    except Exception:
+        logger.exception("Monthly progress reports: failed to load data, aborting")
+        return
+
+    published, archive = [], []
+    for report in reports:
+        try:
+            # Rendered only to prove it builds; the GET endpoint renders again on each open.
+            progress_report.generate_progress_report_pdf(report)
+            pdf_url = _progress_url(report["slug"], start)
+            await ghl.upsert_custom_value_by_name(
+                f"monthly_progress_report_url_{report['slug']}", pdf_url, existing=existing_values
+            )
+            published.append(report)
+            archive.append(
+                {
+                    "report_type": "monthly_progress",
+                    "period_start": start.isoformat(),
+                    "period_end": end.isoformat(),
+                    "generated_at": datetime.now(timezone.utc).isoformat(),
+                    "pdf_url": pdf_url,
+                    "total_leads": report["total"],
+                    "total_introducers": 1,
+                    "top_introducer": report["source"],
+                    "top_introducer_leads": report["total"],
+                }
+            )
+        except Exception:
+            logger.exception("Monthly progress report failed for introducer %r", report["source"])
+
+    try:
+        if archive:
+            sheets.append_report_archives(archive)
+    except Exception:
+        logger.exception("Monthly progress reports: Report_Archive rows failed")
+    try:
+        await ghl.upsert_custom_value_by_name(
+            PROGRESS_LIST_VALUE, progress_links_html(published), existing=existing_values
+        )
+    except Exception:
+        logger.exception("Monthly progress reports: link list for the monthly email failed")
+
+    logger.info("Monthly progress reports for %s: %d of %d published", start, len(published), len(reports))
+
+
+@app.post("/api/reports/monthly/progress")
+async def run_monthly_progress_reports(
+    background_tasks: BackgroundTasks, x_cron_secret: str = Header(None)
+):
+    if not config.cron_secret_ok(x_cron_secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+    start, end = report_data.most_recent_completed_month()
+    background_tasks.add_task(_publish_progress_reports, start, end)
     return {"status": "accepted", "period_start": start.isoformat(), "period_end": end.isoformat()}
 
 

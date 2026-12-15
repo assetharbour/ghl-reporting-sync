@@ -291,10 +291,15 @@ class SheetsClient:
         """Appends one row to Report_Archive — never overwrites, this tab
         only ever grows so past reports stay visible after the GHL custom
         value has since been overwritten with a newer one."""
+        self.append_report_archives([entry])
+
+    def append_report_archives(self, entries: list):
+        """Same, many rows in one write (one report per introducer would
+        otherwise use up most of the per-minute Sheets quota)."""
         ws = self._get_or_create_ws(REPORT_ARCHIVE_TAB, len(REPORT_ARCHIVE_HEADERS))
         if not ws.acell("A1").value:
             ws.update(values=[REPORT_ARCHIVE_HEADERS], range_name="A1")
-        ws.append_row(
-            [entry.get(col, "") for col in REPORT_ARCHIVE_HEADERS],
+        ws.append_rows(
+            [[entry.get(col, "") for col in REPORT_ARCHIVE_HEADERS] for entry in entries],
             value_input_option="RAW",
         )
