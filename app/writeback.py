@@ -193,9 +193,11 @@ class Writeback:
             return "failed"
 
         values = self.ghl.get_contact_values(contact_id)          # fresh read, never cached
-        decision = decide(info, outcome, values, cfg.WRITEBACK_ADVISOR_NAMES, cfg.WRITEBACK_ADVISOR_STRICT)
+        decision = decide(info, outcome, values, cfg.WRITEBACK_ADVISOR_NAMES, cfg.WRITEBACK_ADVISOR_STRICT,
+                          getattr(cfg, "WRITEBACK_LAST_CALL_ANY_PHASE", False))
         note = ";".join(
-            ([f"multiple_contacts_{n}"] if n > 1 else []) + decision.warnings
+            ([decision.reason] if decision.pair == "last_call" else [])
+            + ([f"multiple_contacts_{n}"] if n > 1 else []) + decision.warnings
         )
         base = {"contact_id": contact_id, "claim_token": token, "caller": info.owner_name, "outcome": outcome}
 
@@ -203,7 +205,9 @@ class Writeback:
             self._close(cid, "skipped", reason=";".join(filter(None, [decision.reason, note])), **base)
             return "skipped"
 
-        base.update(pair=decision.pair, count_before=decision.count_before, count_after=decision.new_count)
+        base["pair"] = decision.pair
+        if decision.new_count is not None:                        # "last_call" writes no counter
+            base.update(count_before=decision.count_before, count_after=decision.new_count)
         if mode == "dry_run":
             self._close(cid, "dry_run", reason=";".join(filter(None, [f"would_write_{decision.status}", note])), **base)
             logger.info("writeback cid=%s contact=%s dry_run pair=%s", cid, contact_id, decision.pair)

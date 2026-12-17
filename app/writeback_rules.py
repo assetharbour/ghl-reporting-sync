@@ -241,7 +241,7 @@ def _same_email(a, b) -> bool:
 class Decision:
     write: bool
     reason: str = ""
-    pair: Optional[str] = None            # "admin" | "advisor"
+    pair: Optional[str] = None            # "admin" | "advisor" | "last_call" (date and caller only)
     status: Optional[str] = None
     count_before: Optional[int] = None
     new_count: Optional[int] = None
@@ -263,10 +263,12 @@ def london_date(ts: datetime) -> str:
     return ts.astimezone(LONDON).date().isoformat()
 
 
-def decide(info: CallInfo, outcome: str, contact_values: dict, advisor_names, advisor_strict: bool) -> Decision:
+def decide(info: CallInfo, outcome: str, contact_values: dict, advisor_names, advisor_strict: bool,
+           last_call_any_phase: bool = False) -> Decision:
     """Spec 5.4: pick the pair from call_phase (read fresh) and build the update.
 
     `contact_values` maps custom-field id -> current value from a FRESH read.
+    `last_call_any_phase`: outside the two calling phases, write last_call_at and last_call_by only (never a status or counter).
     """
     phase = str(contact_values.get(F_CALL_PHASE) or "").strip().lower()
     warnings = []
@@ -288,7 +290,13 @@ def decide(info: CallInfo, outcome: str, contact_values: dict, advisor_names, ad
         # advisor_call_status has no Voicemail option: a short connected call is a No Answer
         status = "Answered" if outcome == "Answered" else "No Answer"
     else:
-        return Decision(False, "phase_" + (phase.replace(" ", "_") or "empty"))
+        reason = "phase_" + (phase.replace(" ", "_") or "empty")
+        if last_call_any_phase and info.finish_ts is not None:
+            return Decision(True, "last_call_only_" + reason, "last_call", outcome, fields=[
+                {"id": F_LAST_CALL_AT, "field_value": london_date(info.finish_ts)},
+                {"id": F_LAST_CALL_BY, "field_value": info.owner_name},
+            ])
+        return Decision(False, reason)
 
     before = as_int(contact_values.get(count_id))
     after = before + 1
