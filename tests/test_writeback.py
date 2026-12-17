@@ -711,3 +711,42 @@ def test_store_retry_helper_retries_then_raises(monkeypatch):
     assert ws._with_retry(flaky) == "ok" and len(calls) == 3
     with pytest.raises(RuntimeError):
         ws._with_retry(lambda: (_ for _ in ()).throw(RuntimeError("down")))
+
+
+# ============================ last call date and caller in no calling phase
+
+LAST_CALL_FIELDS = {F_LAST_CALL_AT, F_LAST_CALL_BY}
+
+
+@pytest.mark.parametrize("phase", ["", None, "None"])
+def test_last_call_any_phase_builds_only_the_two_fields(phase):
+    d = rules.decide(info_for(cancel=11), "No Answer", {F_CALL_PHASE: phase, F_ADMIN_COUNT: 4}, [], False, True)
+    assert d.write and d.pair == "last_call" and d.new_count is None
+    assert {f["id"] for f in d.fields} == LAST_CALL_FIELDS
+
+
+@pytest.mark.parametrize("phase", ["Admin Call", "Advisor Call"])
+def test_last_call_flag_changes_nothing_in_a_calling_phase(phase):
+    args = (info_for(cancel=11), "No Answer", {F_CALL_PHASE: phase}, [], False)
+    assert rules.decide(*args, True) == rules.decide(*args, False)
+
+
+def _no_phase(**over):
+    ghl = FakeGHL(values={"C1": {F_ADMIN_STATUS: "Answered", F_ADMIN_COUNT: 2}})
+    w, store, ghl, _ = make(call_events("a", cancel=20), ghl, cfg(**over))
+    return w.process_cid("a"), store.log[-1], ghl
+
+
+def test_last_call_only_write_leaves_status_and_counter_alone():
+    res, row, ghl = _no_phase(WRITEBACK_LAST_CALL_ANY_PHASE=True)
+    assert res == "written" and row["pair"] == "last_call" and row["reason"] == "last_call_only_phase_empty"
+    assert "count_after" not in row
+    assert len(ghl.puts) == 1 and {f["id"] for f in ghl.puts[0][1]} == LAST_CALL_FIELDS
+    assert ghl.values["C1"][F_ADMIN_STATUS] == "Answered" and ghl.values["C1"][F_ADMIN_COUNT] == 2
+
+
+def test_last_call_only_dry_run_and_flag_off_write_nothing():
+    res, _, ghl = _no_phase(WRITEBACK_LAST_CALL_ANY_PHASE=True, WRITEBACK_MODE="dry_run")
+    assert res == "dry_run" and not ghl.puts
+    res, row, ghl = _no_phase()
+    assert res == "skipped" and row["reason"] == "phase_empty" and not ghl.puts

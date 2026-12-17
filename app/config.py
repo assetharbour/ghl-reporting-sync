@@ -116,6 +116,10 @@ WRITEBACK_ADVISOR_NAMES = [
 # true = in Advisor Call phase only the case's own advisor is written; false =
 # any caller in WRITEBACK_ADVISOR_NAMES is written (with a logged warning).
 WRITEBACK_ADVISOR_STRICT = os.environ.get("WRITEBACK_ADVISOR_STRICT", "").strip().lower() in ("1", "true", "yes")
+# true = a call to a matched contact in NO calling phase (call_phase empty or None) still writes last_call_at and
+# last_call_by, and nothing else: the status and counter fields start GHL workflows, so they stay untouched.
+# Default off: such calls are only logged (Talha, 17 Dec 2026).
+WRITEBACK_LAST_CALL_ANY_PHASE = os.environ.get("WRITEBACK_LAST_CALL_ANY_PHASE", "").strip().lower() in ("1", "true", "yes")
 
 # Created By / Booked By locking, flags and the Appointments tab (see app/field_audit.py).
 # "off" (default) does nothing; "on" runs one audit cycle inside every sync. Reads GHL,
