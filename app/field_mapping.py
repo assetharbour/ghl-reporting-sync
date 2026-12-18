@@ -59,6 +59,9 @@ CUSTOM_FIELD_IDS = {
     "fact_find_outcome":                    "fTifKixWDw4U92UpnOJ7",
     "fact_find_date":                       "BGI6dOCmacnxYlMVBDqq",
     "docs_requested":                       "DnjBkZQsPXeSeAui3NWD",
+    # Contact DATE field created 18 Dec 2026 (Additional Info folder, beside offer_status) for Anita's offer
+    # expiry report. ID read from the live GHL Custom Fields page.
+    "offer_expiry_date":                    "3WCYxe7aKmT4BTiSqCaz",
 }
 
 # Negotiator (SINGLE_OPTIONS) confirmed via live lookup to return the clean
