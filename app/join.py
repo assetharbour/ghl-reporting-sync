@@ -49,13 +49,15 @@ COLUMNS = [
     # Appended 23 Nov 2026 for Days in State on the dashboard (Andrew, 20 Nov): when the opportunity last moved stage,
     # straight from GHL's own lastStageChangeAt, as a UTC ISO timestamp ("" when GHL has none).
     "last_stage_change_at",
+    # Appended 18 Dec 2026 for the Offer Expiry report (Anita, 18 Dec): the contact's Offer Expiry Date.
+    "offer_expiry_date",
 ]
 
 DATE_FIELDS = {
     "exchange_date", "protection_start_date", "erc_date",
     "mortgage_product_roll_off_date", "completion_date",
     "first_contact_time", "docs_received_time", "application_time",
-    "offer_time", "completion_time", "fact_find_date",
+    "offer_time", "completion_time", "fact_find_date", "offer_expiry_date",
 }
 
 
