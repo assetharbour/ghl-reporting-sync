@@ -51,6 +51,9 @@ COLUMNS = [
     "last_stage_change_at",
     # Appended 18 Dec 2026 for the Offer Expiry report (Anita, 18 Dec): the contact's Offer Expiry Date.
     "offer_expiry_date",
+    # Appended 22 Dec 2026 (Anita, 9 Dec, Leads Received tab): GHL's built-in contact `source`, as typed on the
+    # contact. Not the `Lead Source` custom field.
+    "contact_source",
 ]
 
 DATE_FIELDS = {
@@ -199,6 +202,7 @@ def build_row(opp: dict, contact: dict, users: dict = None) -> dict:
 
     row["created_date"] = _to_date_str(opp.get("createdAt"))
     row["last_stage_change_at"] = _to_iso_utc(opp.get("lastStageChangeAt"))
+    row["contact_source"] = str(contact.get("source") or "").strip()
     row["last_synced"] = datetime.now(timezone.utc).isoformat()
 
     return row
