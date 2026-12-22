@@ -14,7 +14,7 @@ def test_new_columns_are_appended_after_the_old_last_column():
     assert cols.index(OLD_LAST_COLUMN) == 61                       # the 62 original columns did not move
     assert cols[62:65] == NEW_COLUMNS                              # and the 22 Oct ones did not move either
     assert cols[65] == "last_stage_change_at"
-    assert cols[66:] == ["offer_expiry_date"] and len(cols) == 67
+    assert cols[66:] == ["offer_expiry_date", "contact_source"] and len(cols) == 68
     assert len(set(cols)) == len(cols)
 
 
@@ -75,7 +75,7 @@ def test_the_header_row_is_extended_when_columns_were_appended():
     client_with(ws).upsert_leads([new_row])
     assert ws.updates == [{"values": [join.COLUMNS], "range_name": "A1"}]              # header extended, nothing moved
     update = ws.batches[0][0]
-    assert update["range"] == "A2:BO2" and update["values"][0][join.COLUMNS.index("fact_find_outcome")] == "Review - YES"
+    assert update["range"] == "A2:BP2" and update["values"][0][join.COLUMNS.index("fact_find_outcome")] == "Review - YES"
 
 
 def test_todays_65_column_sheet_gains_last_stage_change_at_without_moving_data():
@@ -248,3 +248,20 @@ def test_todays_66_column_sheet_gains_offer_expiry_date_without_moving_data():
     assert ws.updates == [{"values": [join.COLUMNS], "range_name": "A1"}]
     values = ws.batches[0][0]["values"][0]
     assert values[65] == "2026-11-18T14:05:33Z" and values[66] == "2027-03-31"   # last_stage_change_at stays in column 66
+
+
+def test_contact_source_is_the_built_in_contact_source_trimmed():
+    contact = {"id": "c1", "source": "  Example Source ", "customFields": []}
+    assert join.build_row({"id": "o1", "contactId": "c1"}, contact)["contact_source"] == "Example Source"
+    assert join.build_row({"id": "o2", "contactId": "c2"}, {"id": "c2", "customFields": []})["contact_source"] == ""
+
+
+def test_todays_67_column_sheet_gains_contact_source_without_moving_data():
+    """The live Leads tab had 67 columns (up to offer_expiry_date) when contact_source was appended on 22 Dec 2026."""
+    ws = RecordingWorksheet([join.COLUMNS[:67], ["c1", "o1"] + [""] * 65])
+    new_row = {c: "" for c in join.COLUMNS}
+    new_row.update(contact_id="c1", opportunity_id="o1", offer_expiry_date="2027-03-31", contact_source="Example Source")
+    client_with(ws).upsert_leads([new_row])
+    assert ws.updates == [{"values": [join.COLUMNS], "range_name": "A1"}]
+    values = ws.batches[0][0]["values"][0]
+    assert values[66] == "2027-03-31" and values[67] == "Example Source"     # offer_expiry_date stays in column 67

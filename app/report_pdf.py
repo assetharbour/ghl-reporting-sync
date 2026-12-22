@@ -126,7 +126,7 @@ def build_highlights(data: dict, period_label: str) -> list:
 
     if data["total_revenue"] is not None:
         lines.append(
-            f"Recorded revenue for the period: {_fmt_currency(data['total_revenue'])} "
+            f"Expected fees recorded on this period's new leads: {_fmt_currency(data['total_revenue'])} "
             f"across {data['total_revenue_recorded']} of {total_leads} cases."
         )
 
@@ -203,6 +203,11 @@ def _stat_block(label, value, alert=False, name_style=False):
     return t
 
 
+def expected_fees_label(report_type: str) -> str:
+    """Wording agreed with Anita, Dec 2026: these are fees typed on new leads in GHL, not written or banked income."""
+    return f"Expected fees recorded on this {'month' if report_type == 'monthly' else 'week'}'s new leads"
+
+
 def generate_introducer_report_pdf(data: dict, report_type: str, period_label: str) -> bytes:
     """report_type: 'weekly' or 'monthly'. Returns PDF bytes."""
     title = "Introducer Performance"
@@ -238,17 +243,15 @@ def generate_introducer_report_pdf(data: dict, report_type: str, period_label: s
         _stat_block("Total Leads", str(data["total_leads"])),
         _stat_block("Introducers", str(data["total_introducers"])),
     ]
-    if data["total_revenue"] is not None:
-        stat_cells.append(_stat_block("Recorded Revenue", _fmt_currency(data["total_revenue"])))
-    else:
-        stat_cells.append(_stat_block("Recorded Revenue", "—"))
+    fees_text = _fmt_currency(data["total_revenue"]) if data["total_revenue"] is not None else "—"
+    stat_cells.append(_stat_block(expected_fees_label(report_type), fees_text))
     top_introducer_display = data["top_introducer"] or "—"
     stat_cells.append(_stat_block("Top Introducer", top_introducer_display, name_style=True))
 
     # Unequal widths: the first 3 cards hold short numbers, the last holds
     # a business name that can run long — give it noticeably more room so
     # it wraps between words instead of needing a tiny font to fit.
-    stat_widths = [content_w * 0.21, content_w * 0.19, content_w * 0.22, content_w * 0.38]
+    stat_widths = [content_w * 0.18, content_w * 0.21, content_w * 0.29, content_w * 0.32]
     stats_table = Table([stat_cells], colWidths=stat_widths)
     stats_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(stats_table)
@@ -265,7 +268,7 @@ def generate_introducer_report_pdf(data: dict, report_type: str, period_label: s
     story.append(Paragraph("Introducers, ranked by leads", STYLES["section"]))
     header_row = [
         Paragraph(h, STYLES["table_header"])
-        for h in ["Introducer", "Leads", "Won", "Lost", "Open", "Conversion", "Revenue"]
+        for h in ["Introducer", "Leads", "Won", "Lost", "Open", "Conversion", "Expected fees"]
     ]
     table_rows = [header_row]
     for s in data["stats"]:
